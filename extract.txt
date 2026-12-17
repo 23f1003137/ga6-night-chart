@@ -2,20 +2,17 @@ GA6 Night Chart Extraction Instructions & Reference Script
 ===============================================================
 
 1. Open the authenticated chart URL in a headless Chromium browser (Playwright).
-2. Wait for the chart (<svg> or <canvas>) and page text to finish rendering.
-3. Read the `assignment` ID shown on the chart page.
-4. Extract exact whole-dollar integer revenues for all 12 date codes:
-   - Inspect network JSON responses, SVG <text>/<title>/aria-label attributes,
-     or chart library state (Chart.js / ECharts / Highcharts / Plotly) if exposed.
-   - Sweep the mouse horizontally across the chart plot area and over SVG markers
-     to trigger tooltips and capture the exact date code and whole-dollar amount
-     for all 12 dates.
-5. Normalize every value to a plain whole-dollar integer (strip `$` and `,`).
+2. Read the Assignment ID shown on the page.
+3. Iterate over every option in `<select id="range">` (e.g., Week 1, Week 2, or
+   multiple scatter pages) so all 12 dates are covered.
+4. For each range option, click every date button in `#dates` and inspect
+   `#tooltip` (which renders the exact whole-dollar revenue image for that date).
+5. Read the exact whole-dollar integer for each of the 12 date codes (D01..D12).
 6. Publish `report.json`, `README.md`, and `extract.txt` in a single commit on a
    public GitHub repository, and submit the full commit SHA permalink:
    `https://github.com/<owner>/<repo>/blob/<40-char-commit-sha>/report.json`.
 
-Reference Playwright extraction script (pass CHART_URL via environment variable):
+Reference Playwright extraction script (pass GA6_CHART_URL via environment variable):
 
 ```python
 import asyncio, os
@@ -26,21 +23,22 @@ async def extract():
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True)
         page = await browser.new_page(viewport={"width": 1280, "height": 900})
-        await page.goto(url, wait_until="networkidle", timeout=30000)
-        await page.wait_for_timeout(2000)
-        chart = page.locator("svg, canvas").first
-        box = await chart.bounding_box()
-        seen = []
-        if box:
-            for i in range(60):
-                x = box["x"] + box["width"] * (i + 0.5) / 60
-                y = box["y"] + box["height"] * 0.5
-                await page.mouse.move(x, y)
-                await page.wait_for_timeout(60)
-                txt = await page.inner_text("body")
-                if txt not in seen:
-                    seen.append(txt)
-        print("\n---\n".join(seen))
+        await page.goto(url, wait_until="networkidle", timeout=45000)
+        print(await page.inner_text("body"))
+        options = await page.eval_on_selector_all(
+            "#range option", "els => els.map(e => e.value)"
+        )
+        for val in (options or [None]):
+            if val is not None:
+                await page.select_option("#range", val)
+                await page.wait_for_timeout(200)
+            buttons = page.locator("#dates button")
+            for i in range(await buttons.count()):
+                await buttons.nth(i).click()
+                await page.wait_for_timeout(100)
+                label = await buttons.nth(i).inner_text()
+                img_src = await page.get_attribute("#tooltip img", "src")
+                print(label, img_src[:60] if img_src else None)
         await browser.close()
 
 asyncio.run(extract())
