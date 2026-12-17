@@ -1,0 +1,47 @@
+GA6 Night Chart Extraction Instructions & Reference Script
+===============================================================
+
+1. Open the authenticated chart URL in a headless Chromium browser (Playwright).
+2. Wait for the chart (<svg> or <canvas>) and page text to finish rendering.
+3. Read the `assignment` ID shown on the chart page.
+4. Extract exact whole-dollar integer revenues for all 12 date codes:
+   - Inspect network JSON responses, SVG <text>/<title>/aria-label attributes,
+     or chart library state (Chart.js / ECharts / Highcharts / Plotly) if exposed.
+   - Sweep the mouse horizontally across the chart plot area and over SVG markers
+     to trigger tooltips and capture the exact date code and whole-dollar amount
+     for all 12 dates.
+5. Normalize every value to a plain whole-dollar integer (strip `$` and `,`).
+6. Publish `report.json`, `README.md`, and `extract.txt` in a single commit on a
+   public GitHub repository, and submit the full commit SHA permalink:
+   `https://github.com/<owner>/<repo>/blob/<40-char-commit-sha>/report.json`.
+
+Reference Playwright extraction script (pass CHART_URL via environment variable):
+
+```python
+import asyncio, os
+from playwright.async_api import async_playwright
+
+async def extract():
+    url = os.environ["GA6_CHART_URL"]
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(headless=True)
+        page = await browser.new_page(viewport={"width": 1280, "height": 900})
+        await page.goto(url, wait_until="networkidle", timeout=30000)
+        await page.wait_for_timeout(2000)
+        chart = page.locator("svg, canvas").first
+        box = await chart.bounding_box()
+        seen = []
+        if box:
+            for i in range(60):
+                x = box["x"] + box["width"] * (i + 0.5) / 60
+                y = box["y"] + box["height"] * 0.5
+                await page.mouse.move(x, y)
+                await page.wait_for_timeout(60)
+                txt = await page.inner_text("body")
+                if txt not in seen:
+                    seen.append(txt)
+        print("\n---\n".join(seen))
+        await browser.close()
+
+asyncio.run(extract())
+```
